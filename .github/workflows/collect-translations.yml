@@ -7,8 +7,6 @@ on:
         description: 'Re-fetch completed batches with missing results'
         type: boolean
         default: false
-  schedule:
-    - cron: '23 * * * *'
 
 permissions:
   contents: read
@@ -43,34 +41,15 @@ jobs:
         run: |
           gh auth setup-git
           bash apps/build-docs/translation-preview/batch-state.sh restore
-      - name: Check for pending batches
-        id: work
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-        run: |
-          node <<'JS'
-          const fs = require('node:fs');
-          const jobs = fs.readdirSync('i18n/batches').filter(name => name.endsWith('.json'))
-            .map(name => JSON.parse(fs.readFileSync(`i18n/batches/${name}`, 'utf8')));
-          const pending = jobs.some(job => job.name &&
-            ['pending', 'submitting', 'uncertain'].includes(job.phase));
-          const run = process.env.EVENT_NAME !== 'schedule' || pending;
-          fs.appendFileSync(process.env.GITHUB_OUTPUT, `run=${run}\n`);
-          JS
       - name: Set up pnpm
-        if: steps.work.outputs.run == 'true'
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - name: Install dependencies
-        if: steps.work.outputs.run == 'true'
         run: pnpm install --frozen-lockfile
       - name: Test translation pipeline
-        if: steps.work.outputs.run == 'true'
         run: pnpm docs:ja:test
       - name: Prepare current source snapshot
-        if: steps.work.outputs.run == 'true'
         run: pnpm docs:ja:build
       - name: Collect Gemini Batch API results
-        if: steps.work.outputs.run == 'true'
         id: translation
         timeout-minutes: 30
         continue-on-error: true
@@ -115,12 +94,10 @@ jobs:
           gh auth setup-git
           bash apps/build-docs/translation-preview/batch-state.sh save
       - name: Build and validate updated translations
-        if: steps.work.outputs.run == 'true'
         run: |
           pnpm docs:ja:build --skip-client-build
           pnpm docs:ja:validate
       - name: Save completed translations as a pull request
-        if: steps.work.outputs.run == 'true' && (github.event_name == 'workflow_dispatch' || steps.translation.outputs.received_requests > 0)
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -157,7 +134,7 @@ jobs:
           - 残りの処理中ジョブ数: ${PENDING}
           - 実行ログ: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}
 
-          処理中ジョブは専用ブランチに保存し、定期実行で取得します。二重送信しません。
+          処理中ジョブは専用ブランチに保存し、次回の手動回収で確認します。
           マージ後にGitHub Pagesへ公開されます。APIキーや生成HTMLは含めていません。
           BODY
           if [ -f .generated/translation-status/status.md ]; then
